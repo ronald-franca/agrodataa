@@ -52,6 +52,7 @@ import com.agrodata.app.AppViewModel
 import com.agrodata.app.Experimento
 import com.agrodata.app.numeroValido
 import com.agrodata.app.preenchidas
+import com.agrodata.app.posicao
 import com.agrodata.app.progresso
 import com.agrodata.app.vazia
 import kotlin.math.roundToInt
@@ -128,6 +129,11 @@ fun TelaColetar(vm: AppViewModel, e: Experimento) {
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             )
+                        }
+                        val lc = posicao(e, p)
+                        if (lc != null) {
+                            Spacer(Modifier.width(10.dp))
+                            Text("Linha ${lc.first} · Coluna ${lc.second}", fontWeight = FontWeight.SemiBold)
                         }
                         Spacer(Modifier.weight(1f))
                         Text("${pi + 1} de $n", color = cs.onSurfaceVariant, fontWeight = FontWeight.SemiBold)

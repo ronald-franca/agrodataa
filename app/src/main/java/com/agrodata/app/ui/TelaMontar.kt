@@ -60,6 +60,12 @@ import com.agrodata.app.NOME_DEL
 import com.agrodata.app.Parcela
 import com.agrodata.app.Variavel
 import com.agrodata.app.adicionarCelula
+import com.agrodata.app.aplicarGrade
+import com.agrodata.app.definirBloco
+import com.agrodata.app.emGrade
+import com.agrodata.app.perdidasAoReduzir
+import com.agrodata.app.porBlocos
+import com.agrodata.app.posicao
 import com.agrodata.app.assinatura
 import com.agrodata.app.cart
 import com.agrodata.app.colunasCroqui
@@ -198,16 +204,11 @@ private fun EditorCroqui(vm: AppViewModel, e: Experimento) {
     var sel by remember(e.id) { mutableStateOf<Int?>(null) }
     val atual = e.plots.firstOrNull { it.id == sel }
     val pend = pendencias(e)
-    val cols = colunasCroqui(e)
+    val grade = emGrade(e)
+
+    FormatoCroqui(vm, e)
 
     Dica("Toque numa parcela para selecioná-la. Depois toque num tratamento para preenchê-la, ou em outra parcela para as duas trocarem de lugar.")
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Parcelas por linha", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-        OutlinedButton(onClick = { vm.update { it.copy(colunas = (cols - 1).coerceAtLeast(1)) } }) { Text("−") }
-        Text("$cols", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp))
-        OutlinedButton(onClick = { vm.update { it.copy(colunas = (cols + 1).coerceAtMost(20)) } }) { Text("+") }
-    }
 
     GradeCroqui(
         e = e,
@@ -230,8 +231,28 @@ private fun EditorCroqui(vm: AppViewModel, e: Experimento) {
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val onde = if (e.del == "DIC") "Parcela selecionada" else "Parcela selecionada · Bloco ${atual.b}"
-                Text(onde, fontWeight = FontWeight.Bold)
+                val lc = posicao(e, atual)
+                val partes = mutableListOf("Parcela selecionada")
+                if (lc != null) partes += "Linha ${lc.first} · Coluna ${lc.second}"
+                if (e.del != "DIC") partes += "Bloco ${atual.b}"
+                Text(partes.joinToString(" · "), fontWeight = FontWeight.Bold)
+
+                if (grade && e.blocos == "mao" && e.del != "DIC") {
+                    Dica("Bloco desta parcela:")
+                    val maxB = maxOf(e.reps, e.plots.maxOfOrNull { it.b } ?: 1, 1) + 1
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        (1..maxB).forEach { b ->
+                            val marcado = atual.b == b
+                            Surface(
+                                onClick = { vm.update { definirBloco(it, atual.id, b) } },
+                                shape = RoundedCornerShape(50),
+                                color = if (marcado) cs.primary else cs.primaryContainer,
+                                contentColor = if (marcado) cs.onPrimary else cs.onPrimaryContainer,
+                            ) { Text("$b", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) }
+                        }
+                    }
+                }
+
                 Dica("Escolha o tratamento:")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     cart(e.fatores).forEach { t ->
@@ -265,10 +286,12 @@ private fun EditorCroqui(vm: AppViewModel, e: Experimento) {
                 }
                 Row {
                     if (!atual.vazia()) TextButton(onClick = { vm.update { esvaziarCelula(it, atual.id) } }) { Text("Esvaziar") }
-                    TextButton(
-                        onClick = { vm.update { removerCelula(it, atual.id) }; sel = null },
-                        colors = ButtonDefaults.textButtonColors(contentColor = cs.error),
-                    ) { Text("Remover parcela") }
+                    if (!grade) {
+                        TextButton(
+                            onClick = { vm.update { removerCelula(it, atual.id) }; sel = null },
+                            colors = ButtonDefaults.textButtonColors(contentColor = cs.error),
+                        ) { Text("Remover parcela") }
+                    }
                     Spacer(Modifier.weight(1f))
                     TextButton(onClick = { sel = null }) { Text("Fechar") }
                 }
@@ -276,10 +299,12 @@ private fun EditorCroqui(vm: AppViewModel, e: Experimento) {
         }
     }
 
-    TextButton(onClick = {
-        val bloco = atual?.b ?: e.plots.lastOrNull()?.b ?: 1
-        vm.update { adicionarCelula(it, bloco) }
-    }) { Text(if (e.del == "DIC") "+ Adicionar parcela" else "+ Adicionar parcela ao bloco ${atual?.b ?: e.plots.lastOrNull()?.b ?: 1}") }
+    if (!grade) {
+        val blocoAlvo = atual?.b ?: e.plots.lastOrNull()?.b ?: 1
+        TextButton(onClick = { vm.update { adicionarCelula(it, blocoAlvo) } }) {
+            Text(if (e.del == "DIC") "+ Adicionar parcela" else "+ Adicionar parcela ao bloco $blocoAlvo")
+        }
+    }
 
     if (pend.isEmpty()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -294,7 +319,88 @@ private fun EditorCroqui(vm: AppViewModel, e: Experimento) {
     }
 }
 
-/** Grade do croqui: uma linha (ou mais) por bloco, células com o tratamento. Usada no Montar e no Coletar. */
+/** Escolha do formato: por blocos, ou linhas x colunas como no campo. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FormatoCroqui(vm: AppViewModel, e: Experimento) {
+    val cs = MaterialTheme.colorScheme
+    val grade = emGrade(e)
+    var abrirGrade by remember(e.id) { mutableStateOf(grade) }
+    val nTrat = cart(e.fatores).size.coerceAtLeast(1)
+    var linhasTxt by remember(e.id) { mutableStateOf((if (grade) e.linhas else e.reps.coerceAtLeast(1)).toString()) }
+    var colunasTxt by remember(e.id) { mutableStateOf((if (grade) e.colunas else nTrat).toString()) }
+    var modoBloco by remember(e.id) { mutableStateOf(e.blocos) }
+    var confirmarReducao by remember { mutableStateOf<Int?>(null) }
+
+    Text("Formato do croqui", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    Row {
+        Box(Modifier.weight(1f)) {
+            Selecionavel(!abrirGrade, "Por blocos", "Um bloco por linha") {
+                abrirGrade = false
+                if (grade) vm.update { porBlocos(it) }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f)) {
+            Selecionavel(abrirGrade, "Linhas × colunas", "Igual ao campo") { abrirGrade = true }
+        }
+    }
+
+    if (!abrirGrade) {
+        val cols = colunasCroqui(e)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Parcelas por linha", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+            OutlinedButton(onClick = { vm.update { it.copy(colunas = (cols - 1).coerceAtLeast(1)) } }) { Text("−") }
+            Text("$cols", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp))
+            OutlinedButton(onClick = { vm.update { it.copy(colunas = (cols + 1).coerceAtMost(20)) } }) { Text("+") }
+        }
+    } else {
+        val l = linhasTxt.toIntOrNull() ?: 0
+        val c = colunasTxt.toIntOrNull() ?: 0
+        Row {
+            Campo(linhasTxt, "Linhas", Modifier.weight(1f), KeyboardType.Number) { linhasTxt = it.filter { ch -> ch.isDigit() }.take(3) }
+            Spacer(Modifier.width(10.dp))
+            Campo(colunasTxt, "Colunas", Modifier.weight(1f), KeyboardType.Number) { colunasTxt = it.filter { ch -> ch.isDigit() }.take(3) }
+        }
+        if (e.del != "DIC") {
+            Text("Blocos", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("linha" to "Cada linha é um bloco", "coluna" to "Cada coluna é um bloco", "mao" to "Escolher em cada parcela").forEach { (k, rotulo) ->
+                    val marcado = modoBloco == k
+                    Surface(
+                        onClick = { modoBloco = k },
+                        shape = RoundedCornerShape(50),
+                        color = if (marcado) cs.primary else cs.primaryContainer,
+                        contentColor = if (marcado) cs.onPrimary else cs.onPrimaryContainer,
+                    ) { Text(rotulo, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) }
+                }
+            }
+        }
+        val previstas = nTrat * e.reps.coerceAtLeast(1)
+        Dica("${l * c} parcelas no campo · o experimento prevê $previstas ($nTrat tratamentos × ${e.reps} ${unidadeRep(e.del)}).")
+        Button(
+            onClick = {
+                val perdidas = perdidasAoReduzir(e, l, c)
+                if (perdidas > 0) confirmarReducao = perdidas
+                else vm.update { aplicarGrade(it, l, c, modoBloco) }
+            },
+            enabled = l in 1..100 && c in 1..100,
+        ) { Text(if (grade) "Atualizar formato" else "Aplicar formato") }
+    }
+
+    confirmarReducao?.let { n ->
+        val l = linhasTxt.toIntOrNull() ?: 0
+        val c = colunasTxt.toIntOrNull() ?: 0
+        Confirmar(
+            "Com $l × $c, $n parcela(s) já preenchida(s) ficam de fora e serão removidas. Continuar?",
+            "Aplicar",
+            { vm.update { aplicarGrade(it, l, c, modoBloco) } },
+            { confirmarReducao = null },
+        )
+    }
+}
+
+/** Grade do croqui. No modo linhas x colunas desenha o campo inteiro com L/C; senão, um grupo por bloco. Usada no Montar e no Coletar. */
 @Composable
 fun GradeCroqui(
     e: Experimento,
@@ -302,40 +408,68 @@ fun GradeCroqui(
     cores: (Parcela) -> Pair<Color, Color>,
     onClick: (Parcela) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
     val cols = colunasCroqui(e)
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        gruposCroqui(e).forEach { (b, ps) ->
-            if (e.del != "DIC") Text("Bloco $b", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-            Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ps.chunked(cols).forEach { linha ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        linha.forEach { p ->
-                            val (fundo, texto) = cores(p)
-                            val marcada = p.id == selecionada
-                            Surface(
-                                onClick = { onClick(p) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = fundo,
-                                contentColor = texto,
-                                border = BorderStroke(if (marcada) 3.dp else 1.dp, if (marcada) cs.secondary else cs.outlineVariant),
-                                modifier = Modifier.size(width = 84.dp, height = 56.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(4.dp)) {
-                                    Text(
-                                        rotuloTrat(p.t),
-                                        fontSize = if (p.vazia()) 22.sp else 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+    if (emGrade(e)) {
+        Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.width(30.dp))
+                (1..cols).forEach { c ->
+                    Box(Modifier.width(84.dp), contentAlignment = Alignment.Center) {
+                        Text("C$c", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            e.plots.chunked(cols).forEachIndexed { li, linha ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
+                        Text("L${li + 1}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    }
+                    linha.forEach { p -> Celula(e, p, p.id == selecionada, cores(p)) { onClick(p) } }
+                }
+            }
+        }
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            gruposCroqui(e).forEach { (b, ps) ->
+                if (e.del != "DIC") Text("Bloco $b", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+                Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ps.chunked(cols).forEach { linha ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            linha.forEach { p -> Celula(e, p, p.id == selecionada, cores(p)) { onClick(p) } }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Celula(e: Experimento, p: Parcela, marcada: Boolean, cores: Pair<Color, Color>, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val mostrarBloco = emGrade(e) && e.del != "DIC"
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = cores.first,
+        contentColor = cores.second,
+        border = BorderStroke(if (marcada) 3.dp else 1.dp, if (marcada) cs.secondary else cs.outlineVariant),
+        modifier = Modifier.size(width = 84.dp, height = 56.dp),
+    ) {
+        Column(
+            Modifier.padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                rotuloTrat(p.t),
+                fontSize = if (p.vazia()) 22.sp else 13.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (mostrarBloco) Text("B${p.b}", fontSize = 10.sp)
         }
     }
 }
