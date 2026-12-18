@@ -1,6 +1,9 @@
 package com.agrodata.app
 
 import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -12,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class Aba(val rotulo: String) {
     LISTA("Experimentos"), MONTAR("Montar"), COLETAR("Coletar"), EXPORTAR("Exportar")
@@ -27,6 +31,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var sep by mutableStateOf(",")
 
     private var job: Job? = null
+
+    // ---- backup automático na nuvem (Google Drive / OneDrive pelo seletor do Android) ----
+    private val prefs = app.getSharedPreferences("agrodata", Context.MODE_PRIVATE)
+    var nuvemUri by mutableStateOf<String?>(prefs.getString("nuvem_uri", null))
+    var nuvemUltimo by mutableStateOf(prefs.getLong("nuvem_ultimo", 0L))
+    var nuvemErro by mutableStateOf(false)
+    private var jobNuvem: Job? = null
 
     init {
         val lista = repo.carregar()
@@ -57,11 +68,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val copia = exps.toList()
             launch(Dispatchers.IO) { repo.salvar(copia) }
         }
+        agendarNuvem()
     }
 
     fun salvarAgora() {
         job?.cancel()
         repo.salvar(exps.toList())
+        if (jobNuvem?.isActive == true) {
+            jobNuvem?.cancel()
+            backupNuvemAgora()
+        }
+    }
+
+    private fun agendarNuvem() {
+        if (nuvemUri == null) return
+        jobNuvem?.cancel()
+        jobNuvem = viewModelScope.launch {
+            delay(5000)
+            backupNuvemAgora()
+        }
+    }
+
+    fun ativarNuvem(uri: Uri) {
+        val app = getApplication<Application>()
+        try {
+            app.contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        } catch (_: Exception) {
+        }
+        nuvemUri = uri.toString()
+        prefs.edit().putString("nuvem_uri", nuvemUri).apply()
+        backupNuvemAgora()
+    }
+
+    fun desativarNuvem() {
+        val u = nuvemUri ?: return
+        try {
+            getApplication<Application>().contentResolver.releasePersistableUriPermission(
+                Uri.parse(u), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        } catch (_: Exception) {
+        }
+        jobNuvem?.cancel()
+        nuvemUri = null
+        nuvemErro = false
+        prefs.edit().remove("nuvem_uri").apply()
+    }
+
+    fun backupNuvemAgora() {
+        val u = nuvemUri ?: return
+        val texto = backupJson()
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { escreverBackup(app, Uri.parse(u), texto) }
+            nuvemErro = !ok
+            if (ok) {
+                nuvemUltimo = System.currentTimeMillis()
+                prefs.edit().putLong("nuvem_ultimo", nuvemUltimo).apply()
+            }
+        }
+    }
+
+    /** Lê o backup da nuvem e junta com o que está no celular. Devolve quantos entraram, ou -1. */
+    fun restaurarNuvem(): Int {
+        val u = nuvemUri ?: return -1
+        val txt = lerUri(getApplication<Application>(), Uri.parse(u)) ?: return -1
+        return importar(txt)
     }
 
     fun abrir(id: String) {
