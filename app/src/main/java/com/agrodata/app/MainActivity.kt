@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.agrodata.app.ui.AgroTema
 import com.agrodata.app.ui.TelaColetar
+import com.agrodata.app.ui.TelaCruzamentos
 import com.agrodata.app.ui.TelaExportar
 import com.agrodata.app.ui.TelaLista
 import com.agrodata.app.ui.TelaMontar
@@ -62,7 +64,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun AgroApp(vm: AppViewModel) {
     val e = vm.cur
-    val aba = if (e == null) Aba.LISTA else vm.aba
+    val aba = if (e == null && vm.aba != Aba.CRUZAMENTOS) Aba.LISTA else vm.aba
     BackHandler(enabled = aba != Aba.LISTA) { vm.aba = Aba.LISTA }
 
     Scaffold(
@@ -71,8 +73,9 @@ fun AgroApp(vm: AppViewModel) {
                 title = {
                     Column {
                         Text("AgroData", fontWeight = FontWeight.Bold)
-                        if (e != null && aba != Aba.LISTA) {
-                            Text(e.nome, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val sub = if (aba == Aba.CRUZAMENTOS) vm.prog?.nome else if (aba != Aba.LISTA) e?.nome else null
+                        if (sub != null) {
+                            Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 },
@@ -88,16 +91,18 @@ fun AgroApp(vm: AppViewModel) {
                     NavigationBarItem(
                         selected = aba == a,
                         onClick = { vm.aba = a },
-                        enabled = a == Aba.LISTA || e != null,
+                        enabled = a == Aba.LISTA || a == Aba.CRUZAMENTOS || e != null,
                         icon = { Icon(icone(a), contentDescription = null) },
-                        label = { Text(a.rotulo) },
+                        label = { Text(a.rotulo, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
             }
         },
     ) { pad ->
         Box(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().fillMaxSize()) {
-            if (e == null || aba == Aba.LISTA) {
+            if (aba == Aba.CRUZAMENTOS) {
+                TelaCruzamentos(vm)
+            } else if (e == null || aba == Aba.LISTA) {
                 TelaLista(vm)
             } else when (aba) {
                 Aba.MONTAR -> TelaMontar(vm, e)
@@ -113,4 +118,5 @@ private fun icone(a: Aba): ImageVector = when (a) {
     Aba.MONTAR -> Icons.Filled.Build
     Aba.COLETAR -> Icons.Filled.Edit
     Aba.EXPORTAR -> Icons.Filled.Share
+    Aba.CRUZAMENTOS -> Icons.Filled.Favorite
 }

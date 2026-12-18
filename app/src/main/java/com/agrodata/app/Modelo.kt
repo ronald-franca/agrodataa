@@ -20,6 +20,7 @@ data class Variavel(
     val id: String,
     val nome: String = "",
     val un: String = "",
+    val tipo: String = "numero", // "numero" ou "data" (data do evento -> dias após o plantio)
 )
 
 @Serializable
@@ -51,12 +52,56 @@ data class Experimento(
     val colunas: Int = 0,           // células por linha na grade do croqui (0 = automático)
     val linhas: Int = 0,            // > 0: croqui em grade de linhas x colunas, igual ao campo
     val blocos: String = "linha",   // na grade: "linha", "coluna" ou "mao" (escolhido em cada parcela)
+    val plantio: String = "",       // data do plantio (AAAA-MM-DD), vale para todas as parcelas
+    val plantioParcela: Map<String, String> = emptyMap(), // replantio: parcela -> data própria
 )
 
 @Serializable
 data class Backup(
     val cadcampo: Int = 1,
     val exps: List<Experimento> = emptyList(),
+    val progs: List<Programa> = emptyList(),
+)
+
+/* ---------------- Controle de cruzamentos ---------------- */
+
+/** Uma polinização (uma linha da ficha de controle). */
+@Serializable
+data class Polinizacao(
+    val id: String,
+    val data: String = "",        // AAAA-MM-DD
+    val hora: String = "",        // HH:mm
+    val codigo: String = "",
+    val vagens: String = "",
+    val sementes: String = "",
+    val responsavel: String = "",
+    val planta: String = "",
+    val no: String = "",
+    val colheita: String = "",    // AAAA-MM-DD
+    val obs: String = "",
+)
+
+/** Um cruzamento (híbrido). mae/pai = código de um parental ou id de outro cruzamento. */
+@Serializable
+data class Cruzamento(
+    val id: String,
+    val ciclo: Int,
+    val codigo: String,
+    val mae: String,
+    val pai: String,
+    val obs: String = "",
+    val regs: List<Polinizacao> = emptyList(),
+)
+
+/** Um programa de cruzamentos (ex.: dialelo circulante). */
+@Serializable
+data class Programa(
+    val id: String,
+    val nome: String = "Cruzamentos",
+    val parentais: List<String> = emptyList(),
+    val cruz: List<Cruzamento> = emptyList(),
+    val ciclos: Int = 1,          // quantos ciclos (C0, C1, ...) existem
+    val upd: Long = 0,
 )
 
 val J = Json {

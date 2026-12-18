@@ -28,7 +28,7 @@ fun slug(s: String): String {
 data class Colunas(val bloco: String, val fatores: List<String>, val vars: List<String>)
 
 fun colunas(e: Experimento): Colunas {
-    val usadas = mutableSetOf("parcela", "bloco", "rep", "obs", "linha", "coluna")
+    val usadas = mutableSetOf("parcela", "bloco", "rep", "obs", "linha", "coluna", "data_plantio")
     val fc = e.fatores.map { slug(it.nome) }
     usadas.addAll(fc)
     val vc = e.vars.map { v ->
@@ -56,14 +56,22 @@ fun gerarCsv(e: Experimento, sep: String): String {
     val sb = StringBuilder()
     val grade = emGrade(e)
     val pos = if (grade) listOf("linha", "coluna") else emptyList()
-    sb.append((listOf(c.bloco) + pos + c.fatores + c.vars + "obs").joinToString(sep)).append('\n')
+    val temDatas = e.vars.any { it.tipo == "data" }
+    val colPlantio = if (temDatas) listOf("data_plantio") else emptyList()
+    sb.append((listOf(c.bloco) + pos + colPlantio + c.fatores + c.vars + "obs").joinToString(sep)).append('\n')
     e.plots.forEachIndexed { i, p ->
         if (p.t.isEmpty()) return@forEachIndexed
         val m = e.valores[p.id.toString()]
         val lc = if (grade) listOf((i / e.colunas + 1).toString(), (i % e.colunas + 1).toString()) else emptyList()
-        val linha = listOf(p.b.toString()) + lc +
+        val plantio = plantioDe(e, p)
+        val lp = if (temDatas) listOf(plantio.ifBlank { "NA" }) else emptyList()
+        val linha = listOf(p.b.toString()) + lc + lp +
             p.t.map { aspas(it) } +
-            e.vars.map { num(m?.get(it.id)) } +
+            e.vars.map { v ->
+                val bruto = m?.get(v.id)
+                if (v.tipo == "data") (if (bruto.isNullOrBlank()) null else diasApos(plantio, bruto))?.toString() ?: "NA"
+                else num(bruto)
+            } +
             aspas(e.obs[p.id.toString()].orEmpty())
         sb.append(linha.joinToString(sep)).append('\n')
     }

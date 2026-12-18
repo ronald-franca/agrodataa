@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 enum class Aba(val rotulo: String) {
-    LISTA("Experimentos"), MONTAR("Montar"), COLETAR("Coletar"), EXPORTAR("Exportar")
+    LISTA("Experimentos"), MONTAR("Montar"), COLETAR("Coletar"), EXPORTAR("Exportar"), CRUZAMENTOS("Cruzamentos")
 }
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -30,6 +30,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var pi by mutableIntStateOf(0)
     var sep by mutableStateOf(",")
 
+    // ---- controle de cruzamentos ----
+    val progs = mutableStateListOf<Programa>()
+    var progId by mutableStateOf<String?>(null)
+
     private var job: Job? = null
 
     // ---- backup automático na nuvem (Google Drive / OneDrive pelo seletor do Android) ----
@@ -40,7 +44,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var jobNuvem: Job? = null
 
     init {
-        val lista = repo.carregar()
+        val dados = repo.carregar()
+        val lista = dados.exps
+        progs.addAll(dados.progs)
         if (lista.isEmpty()) {
             val ex = gerar(novoExperimento(exemplo = true))
             exps.add(ex)
@@ -66,14 +72,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             delay(400)
             val copia = exps.toList()
-            launch(Dispatchers.IO) { repo.salvar(copia) }
+            val copiaProgs = progs.toList()
+            launch(Dispatchers.IO) { repo.salvar(copia, copiaProgs) }
         }
         agendarNuvem()
     }
 
     fun salvarAgora() {
         job?.cancel()
-        repo.salvar(exps.toList())
+        repo.salvar(exps.toList(), progs.toList())
         if (jobNuvem?.isActive == true) {
             jobNuvem?.cancel()
             backupNuvemAgora()
@@ -212,6 +219,52 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (pi >= n) pi = maxOf(0, n - 1)
     }
 
+    /** Replantio: data de plantio própria de uma parcela (null = volta para a data geral). */
+    fun setPlantioParcela(pid: Int, data: String?) = update { e ->
+        val k = pid.toString()
+        e.copy(plantioParcela = if (data == null) e.plantioParcela - k else e.plantioParcela + (k to data))
+    }
+
+    // ---- cruzamentos ----
+    val prog: Programa? get() = progs.firstOrNull { it.id == progId }
+
+    fun updateProg(f: (Programa) -> Programa) {
+        val i = progs.indexOfFirst { it.id == progId }
+        if (i < 0) return
+        progs[i] = f(progs[i]).copy(upd = System.currentTimeMillis())
+        agendar()
+    }
+
+    fun adicionarPrograma(p: Programa) {
+        progs.add(p)
+        progId = p.id
+        agendar()
+    }
+
+    fun excluirPrograma(id: String) {
+        val i = progs.indexOfFirst { it.id == id }
+        if (i >= 0) progs.removeAt(i)
+        if (progId == id) progId = null
+        agendar()
+    }
+
+    /** Cria ou altera uma polinização de um cruzamento. */
+    fun salvarPolinizacao(cruzId: String, r: Polinizacao) = updateProg { p ->
+        p.copy(cruz = p.cruz.map { c ->
+            if (c.id != cruzId) c
+            else if (c.regs.any { it.id == r.id }) c.copy(regs = c.regs.map { if (it.id == r.id) r else it })
+            else c.copy(regs = c.regs + r)
+        })
+    }
+
+    fun excluirPolinizacao(cruzId: String, regId: String) = updateProg { p ->
+        p.copy(cruz = p.cruz.map { c -> if (c.id == cruzId) c.copy(regs = c.regs.filter { it.id != regId }) else c })
+    }
+
+    /** Último responsável usado no programa, para já vir preenchido. */
+    fun ultimoResponsavel(): String =
+        prog?.cruz?.flatMap { it.regs }?.lastOrNull { it.responsavel.isNotBlank() }?.responsavel.orEmpty()
+
     fun setValor(pid: Int, vid: String, v: String) = update { e ->
         val k = pid.toString()
         e.copy(valores = e.valores + (k to ((e.valores[k] ?: emptyMap()) + (vid to v))))
@@ -219,7 +272,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setObs(pid: Int, v: String) = update { e -> e.copy(obs = e.obs + (pid.toString() to v)) }
 
-    fun backupJson(): String = J.encodeToString(Backup.serializer(), Backup(1, exps.toList()))
+    fun backupJson(): String = J.encodeToString(Backup.serializer(), Backup(1, exps.toList(), progs.toList()))
 
     /** Devolve quantos experimentos entraram, ou -1 se o arquivo não for um backup. */
     fun importar(txt: String): Int = try {
@@ -228,9 +281,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val i = exps.indexOfFirst { it.id == x.id }
             if (i >= 0) exps[i] = x else exps.add(x)
         }
+        b.progs.forEach { x ->
+            val i = progs.indexOfFirst { it.id == x.id }
+            if (i >= 0) progs[i] = x else progs.add(x)
+        }
         if (curId == null) curId = exps.firstOrNull()?.id
         agendar()
-        b.exps.size
+        b.exps.size + b.progs.size
     } catch (e: Exception) {
         -1
     }
