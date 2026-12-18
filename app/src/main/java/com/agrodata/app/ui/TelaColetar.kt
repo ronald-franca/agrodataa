@@ -21,6 +21,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -50,7 +53,12 @@ import androidx.compose.ui.unit.sp
 import com.agrodata.app.Aba
 import com.agrodata.app.AppViewModel
 import com.agrodata.app.Experimento
+import com.agrodata.app.dataBr
+import com.agrodata.app.diasApos
+import com.agrodata.app.escolherData
+import com.agrodata.app.hoje
 import com.agrodata.app.numeroValido
+import com.agrodata.app.plantioDe
 import com.agrodata.app.preenchidas
 import com.agrodata.app.posicao
 import com.agrodata.app.progresso
@@ -85,6 +93,7 @@ fun TelaColetar(vm: AppViewModel, e: Experimento) {
     val pi = vm.pi.coerceIn(0, n - 1)
     val p = e.plots[pi]
     val foco = LocalFocusManager.current
+    val ctx = LocalContext.current
     val primeiro = remember { FocusRequester() }
     var focarAoTrocar by remember { mutableStateOf(false) }
     val rolagem = rememberScrollState()
@@ -147,27 +156,77 @@ fun TelaColetar(vm: AppViewModel, e: Experimento) {
                         }
                     }
                     val valores = e.valores[p.id.toString()]
-                    e.vars.forEachIndexed { i, v ->
+                    val temDatas = e.vars.any { it.tipo == "data" }
+                    val plantio = plantioDe(e, p)
+                    val replantio = e.plantioParcela.containsKey(p.id.toString())
+                    if (temDatas) {
+                        if (e.plantio.isBlank() && !replantio) {
+                            Aviso("Defina a data do plantio na tela Montar para o app calcular os dias.")
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "Plantio: ${dataBr(plantio)}" + (if (replantio) " (replantio)" else ""),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (replantio) cs.error else cs.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { escolherData(ctx, plantio) { d -> vm.setPlantioParcela(p.id, d) } }) {
+                                    Text(if (replantio) "Alterar" else "Replantio")
+                                }
+                                if (replantio) {
+                                    TextButton(onClick = { vm.setPlantioParcela(p.id, null) }) { Text("Usar data geral") }
+                                }
+                            }
+                        }
+                    }
+                    val numericas = e.vars.filter { it.tipo != "data" }
+                    e.vars.forEach { v ->
                         val txt = valores?.get(v.id).orEmpty()
-                        val ultimo = i == e.vars.size - 1
-                        OutlinedTextField(
-                            value = txt,
-                            onValueChange = { nv -> vm.setValor(p.id, v.id, nv.trim()) },
-                            label = { Text(v.nome + if (v.un.isNotBlank()) " (${v.un})" else "") },
-                            placeholder = { Text("—") },
-                            isError = txt.isNotEmpty() && !numeroValido(txt),
-                            singleLine = true,
-                            textStyle = LocalTextStyle.current.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = if (ultimo) ImeAction.Done else ImeAction.Next,
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onNext = { foco.moveFocus(FocusDirection.Down) },
-                                onDone = { avancar(true) },
-                            ),
-                            modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(primeiro) else Modifier),
-                        )
+                        if (v.tipo == "data") {
+                            val dias = if (txt.isBlank()) null else diasApos(plantio, txt)
+                            Column {
+                                Text(v.nome, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(
+                                        onClick = { escolherData(ctx, txt) { d -> vm.setValor(p.id, v.id, d) } },
+                                        modifier = Modifier.weight(1f).height(52.dp),
+                                    ) { Text(if (txt.isBlank()) "Escolher data" else dataBr(txt), fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                                    Spacer(Modifier.width(8.dp))
+                                    FilledTonalButton(onClick = { vm.setValor(p.id, v.id, hoje()) }, modifier = Modifier.height(52.dp)) { Text("Hoje") }
+                                    if (txt.isNotBlank()) {
+                                        TextButton(onClick = { vm.setValor(p.id, v.id, "") }) { Text("Limpar") }
+                                    }
+                                }
+                                if (dias != null) {
+                                    Text(
+                                        "= $dias dias após o plantio",
+                                        color = if (dias < 0) cs.error else cs.primary,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        } else {
+                            val k = numericas.indexOf(v)
+                            val ultimo = k == numericas.size - 1
+                            OutlinedTextField(
+                                value = txt,
+                                onValueChange = { nv -> vm.setValor(p.id, v.id, nv.trim()) },
+                                label = { Text(v.nome + if (v.un.isNotBlank()) " (${v.un})" else "") },
+                                placeholder = { Text("—") },
+                                isError = txt.isNotEmpty() && !numeroValido(txt),
+                                singleLine = true,
+                                textStyle = LocalTextStyle.current.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = if (ultimo) ImeAction.Done else ImeAction.Next,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onNext = { foco.moveFocus(FocusDirection.Down) },
+                                    onDone = { avancar(true) },
+                                ),
+                                modifier = Modifier.fillMaxWidth().then(if (k == 0) Modifier.focusRequester(primeiro) else Modifier),
+                            )
+                        }
                     }
                     OutlinedTextField(
                         value = e.obs[p.id.toString()].orEmpty(),

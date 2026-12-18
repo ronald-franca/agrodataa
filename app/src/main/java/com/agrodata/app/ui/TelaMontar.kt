@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -68,6 +69,8 @@ import com.agrodata.app.porBlocos
 import com.agrodata.app.posicao
 import com.agrodata.app.assinatura
 import com.agrodata.app.cart
+import com.agrodata.app.dataBr
+import com.agrodata.app.escolherData
 import com.agrodata.app.colunasCroqui
 import com.agrodata.app.croquiVazio
 import com.agrodata.app.esvaziarCelula
@@ -91,6 +94,7 @@ fun TelaMontar(vm: AppViewModel, e: Experimento) {
     var removerVar by remember { mutableStateOf<Variavel?>(null) }
     val mudou = e.plots.isNotEmpty() && e.sig != assinatura(e)
     val dados = temDados(e)
+    val ctx = LocalContext.current
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -100,6 +104,16 @@ fun TelaMontar(vm: AppViewModel, e: Experimento) {
             Campo(e.nome, "Nome do experimento") { v -> vm.update { it.copy(nome = v) } }
             Campo(e.local, "Local") { v -> vm.update { it.copy(local = v) } }
             Campo(e.data, "Data da avaliação (AAAA-MM-DD)") { v -> vm.update { it.copy(data = v) } }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = { escolherData(ctx, e.plantio) { d -> vm.update { it.copy(plantio = d) } } },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (e.plantio.isBlank()) "Definir data do plantio" else "Plantio: ${dataBr(e.plantio)}") }
+                if (e.plantio.isNotBlank()) {
+                    TextButton(onClick = { vm.update { it.copy(plantio = "") } }) { Text("Limpar") }
+                }
+            }
+            Dica("A data do plantio vale para todas as parcelas. Se alguma parcela foi replantada, troque a data só dela na tela Coletar.")
         }
 
         Secao(2, "Fatores e níveis") {
@@ -135,6 +149,7 @@ fun TelaMontar(vm: AppViewModel, e: Experimento) {
         Secao(4, "Variáveis-resposta") {
             e.vars.forEach { v ->
                 key(v.id) {
+                  Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Campo(v.nome, "Variável", Modifier.weight(2f)) { nv ->
                             vm.update { ex -> ex.copy(vars = ex.vars.map { if (it.id == v.id) it.copy(nome = nv) else it }) }
@@ -149,10 +164,29 @@ fun TelaMontar(vm: AppViewModel, e: Experimento) {
                             else vm.update { ex -> ex.copy(vars = ex.vars.filter { it.id != v.id }) }
                         }) { Icon(Icons.Filled.Delete, contentDescription = "Remover variável") }
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("numero" to "Número", "data" to "Data → dias após o plantio").forEach { (k, rotulo) ->
+                            val marcado = v.tipo == k
+                            Surface(
+                                onClick = {
+                                    vm.update { ex ->
+                                        ex.copy(vars = ex.vars.map {
+                                            if (it.id != v.id) it
+                                            else it.copy(tipo = k, un = if (k == "data" && it.un.isBlank()) "dias" else it.un)
+                                        })
+                                    }
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = if (marcado) cs.primary else cs.primaryContainer,
+                                contentColor = if (marcado) cs.onPrimary else cs.onPrimaryContainer,
+                            ) { Text(rotulo, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+                        }
+                    }
+                  }
                 }
             }
             OutlinedButton(onClick = { vm.update { it.copy(vars = it.vars + Variavel(novoId())) } }) { Text("+ Adicionar variável") }
-            Dica("Variáveis podem ser incluídas depois, sem refazer o croqui.")
+            Dica("Variáveis podem ser incluídas depois, sem refazer o croqui. Em \"Data\", você marca no calendário o dia do evento (emergência, floração, colheita…) e o app calcula os dias após o plantio.")
         }
 
         Secao(5, "Croqui") {
