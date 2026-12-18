@@ -39,13 +39,24 @@ import com.agrodata.app.escreverUri
 import com.agrodata.app.lerUri
 import com.agrodata.app.progresso
 import com.agrodata.app.unidadeRep
+import java.text.SimpleDateFormat
 import java.time.LocalDate
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @Composable
 fun TelaLista(vm: AppViewModel) {
     val ctx = LocalContext.current
     var apagar by remember { mutableStateOf<Experimento?>(null) }
+    var confirmarRestaurar by remember { mutableStateOf(false) }
+
+    val ativarNuvem = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            vm.ativarNuvem(uri)
+            aviso(ctx, "Backup automático ativado.")
+        }
+    }
 
     val salvarBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) aviso(ctx, if (escreverUri(ctx, uri, vm.backupJson())) "Backup salvo." else "Não foi possível salvar.")
@@ -75,6 +86,41 @@ fun TelaLista(vm: AppViewModel) {
         }
         items(vm.exps, key = { it.id }) { e -> CartaoExperimento(vm, e) { apagar = e } }
         item {
+            Secao(null, "Backup automático na nuvem") {
+                val cs = MaterialTheme.colorScheme
+                if (vm.nuvemUri == null) {
+                    Dica("Escolha uma pasta no Google Drive ou no OneDrive. Depois disso, o AgroData atualiza o backup sozinho sempre que você mexer nos dados.")
+                    Dica("Na tela que abrir, toque no menu ☰ e escolha Drive ou OneDrive (o app deles precisa estar instalado e com sua conta).")
+                    Button(onClick = { ativarNuvem.launch("agrodata-backup.json") }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Ativar backup automático")
+                    }
+                } else {
+                    val quando = if (vm.nuvemUltimo > 0L) {
+                        SimpleDateFormat("dd/MM 'às' HH:mm", Locale.getDefault()).format(Date(vm.nuvemUltimo))
+                    } else "ainda não feito"
+                    Text(
+                        if (vm.nuvemErro) "⚠ O último envio falhou (sem internet?). O app tenta de novo na próxima alteração."
+                        else "✓ Ativo · último backup: $quando",
+                        color = if (vm.nuvemErro) cs.error else cs.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Row {
+                        OutlinedButton(onClick = { vm.backupNuvemAgora(); aviso(ctx, "Enviando backup…") }, modifier = Modifier.weight(1f)) {
+                            Text("Fazer agora")
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(onClick = { confirmarRestaurar = true }, modifier = Modifier.weight(1f)) {
+                            Text("Restaurar")
+                        }
+                    }
+                    TextButton(
+                        onClick = { vm.desativarNuvem() },
+                        colors = ButtonDefaults.textButtonColors(contentColor = cs.error),
+                    ) { Text("Desativar") }
+                }
+            }
+        }
+        item {
             Secao(null, "Backup") {
                 Dica("Guarde uma cópia dos seus experimentos ou leve-os para outro celular. Também lê backups do protótipo web.")
                 Row {
@@ -93,6 +139,18 @@ fun TelaLista(vm: AppViewModel) {
                 }
             }
         }
+    }
+
+    if (confirmarRestaurar) {
+        Confirmar(
+            "Os experimentos do backup na nuvem vão substituir as versões deste celular (os que só existem aqui são mantidos). Continuar?",
+            "Restaurar",
+            {
+                val n = vm.restaurarNuvem()
+                aviso(ctx, if (n >= 0) "$n experimento(s) restaurado(s)." else "Não foi possível ler o backup na nuvem.")
+            },
+            { confirmarRestaurar = false },
+        )
     }
 
     apagar?.let { e ->
