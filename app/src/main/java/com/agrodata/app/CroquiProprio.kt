@@ -11,6 +11,62 @@ fun Parcela.vazia() = t.isEmpty()
 
 fun rotuloTrat(t: List<String>) = if (t.isEmpty()) "+" else t.joinToString(" · ")
 
+/** Croqui organizado em linhas x colunas (a lista de parcelas segue a grade, linha por linha). */
+fun emGrade(e: Experimento) = e.linhas > 0 && e.colunas > 0
+
+/** Linha e coluna de uma parcela na grade (começando em 1), ou null fora do modo grade. */
+fun posicao(e: Experimento, p: Parcela): Pair<Int, Int>? {
+    if (!emGrade(e)) return null
+    val i = e.plots.indexOfFirst { it.id == p.id }
+    if (i < 0) return null
+    return (i / e.colunas + 1) to (i % e.colunas + 1)
+}
+
+private fun blocoDaPosicao(e: Experimento, i: Int): Int =
+    if (e.blocos == "coluna") i % e.colunas + 1 else i / e.colunas + 1
+
+/** Organiza o croqui em linhas x colunas, mantendo os tratamentos já colocados (na ordem). */
+fun aplicarGrade(e: Experimento, linhas: Int, colunas: Int, blocos: String): Experimento {
+    val n = linhas * colunas
+    var prox = e.plots.maxOfOrNull { it.id } ?: 0
+    val celulas = (0 until n).map { i -> e.plots.getOrNull(i) ?: Parcela(++prox, 1, null, emptyList()) }
+    val fora = e.plots.drop(n).map { it.id.toString() }.toSet()
+    return fixarCroqui(
+        e.copy(
+            linhas = linhas, colunas = colunas, blocos = blocos, plots = celulas,
+            valores = e.valores - fora, obs = e.obs - fora,
+        )
+    )
+}
+
+/** Volta para o formato "por blocos" (uma ou mais linhas por bloco). */
+fun porBlocos(e: Experimento): Experimento =
+    fixarCroqui(e.copy(linhas = 0, colunas = 0, plots = if (e.del == "DIC") e.plots else e.plots.sortedBy { it.b }))
+
+/** Quantas parcelas da grade seriam perdidas (com tratamento) ao reduzir para linhas x colunas. */
+fun perdidasAoReduzir(e: Experimento, linhas: Int, colunas: Int): Int =
+    e.plots.drop(linhas * colunas).count { !it.vazia() }
+
+/** Sorteio dentro da grade: sorteia os tratamentos em cada bloco (ou na área toda, em DIC). */
+fun sortearGrade(e: Experimento): Experimento {
+    val base = aplicarGrade(e.copy(valores = emptyMap(), obs = emptyMap()), e.linhas, e.colunas, e.blocos)
+    val trats = cart(e.fatores)
+    if (trats.isEmpty()) return base
+    val r = Mulberry(e.seed)
+    val novo = base.plots.toMutableList()
+    val grupos: List<List<Int>> =
+        if (e.del == "DIC") listOf(novo.indices.toList()) else novo.indices.groupBy { novo[it].b }.values.toList()
+    grupos.forEach { idx ->
+        val lista = List(idx.size) { trats[it % trats.size] }.embaralhar(r)
+        idx.forEachIndexed { k, i -> novo[i] = novo[i].copy(t = lista[k]) }
+    }
+    return fixarCroqui(base.copy(plots = novo)).copy(origem = "sorteio")
+}
+
+/** Define à mão o bloco de uma parcela (modo grade com blocos "escolher em cada parcela"). */
+fun definirBloco(e: Experimento, id: Int, b: Int): Experimento =
+    fixarCroqui(e.copy(plots = e.plots.map { if (it.id == id) it.copy(b = b) else it }))
+
 /** Grupos do croqui na ordem do campo: (bloco, células). Em DIC é uma área só. */
 fun gruposCroqui(e: Experimento): List<Pair<Int, List<Parcela>>> =
     if (e.del == "DIC") listOf(0 to e.plots) else e.plots.groupBy { it.b }.toList()
@@ -39,6 +95,9 @@ fun recalcularPP(del: String, ps: List<Parcela>): List<Parcela> {
 /** Depois de mexer no croqui: em DIC numera as repetições de cada tratamento; acerta a parcela principal. */
 fun fixarCroqui(e: Experimento): Experimento {
     var ps = e.plots
+    if (emGrade(e) && e.del != "DIC" && e.blocos != "mao") {
+        ps = ps.mapIndexed { i, p -> p.copy(b = blocoDaPosicao(e, i)) }
+    }
     if (e.del == "DIC") {
         val cont = mutableMapOf<List<String>, Int>()
         ps = ps.map { p ->
@@ -49,12 +108,19 @@ fun fixarCroqui(e: Experimento): Experimento {
             }
         }
     }
-    val ex = e.copy(plots = recalcularPP(e.del, ps), origem = "proprio")
+    var ex = e.copy(plots = recalcularPP(e.del, ps), origem = "proprio")
+    if (emGrade(e) && e.del != "DIC") ex = ex.copy(reps = ps.map { it.b }.distinct().size.coerceAtLeast(1))
     return ex.copy(sig = assinatura(ex))
 }
 
 /** Croqui com todas as células vazias, para preencher à mão. */
 fun croquiVazio(e: Experimento): Experimento {
+    if (emGrade(e)) {
+        return aplicarGrade(
+            e.copy(plots = emptyList(), valores = emptyMap(), obs = emptyMap(), sample = false),
+            e.linhas, e.colunas, e.blocos,
+        )
+    }
     val n = cart(e.fatores).size.coerceAtLeast(1)
     val mult = if (n > 99) 1000 else 100
     val ps = mutableListOf<Parcela>()

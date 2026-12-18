@@ -173,7 +173,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun gerarCroqui() {
         update { e ->
             val e2 = if (e.plots.isNotEmpty() && e.sig == assinatura(e)) e.copy(seed = novaSemente()) else e
-            gerar(e2).copy(sample = false)
+            (if (emGrade(e2)) sortearGrade(e2) else gerar(e2)).copy(sample = false)
         }
         pi = 0
     }

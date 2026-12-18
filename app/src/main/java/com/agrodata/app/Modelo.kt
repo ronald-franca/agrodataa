@@ -49,6 +49,8 @@ data class Experimento(
     val sample: Boolean = false,
     val origem: String = "sorteio", // "sorteio" ou "proprio" (croqui montado à mão)
     val colunas: Int = 0,           // células por linha na grade do croqui (0 = automático)
+    val linhas: Int = 0,            // > 0: croqui em grade de linhas x colunas, igual ao campo
+    val blocos: String = "linha",   // na grade: "linha", "coluna" ou "mao" (escolhido em cada parcela)
 )
 
 @Serializable
