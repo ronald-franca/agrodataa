@@ -1,0 +1,212 @@
+package com.agrodata.app.ui
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.agrodata.app.Aba
+import com.agrodata.app.AppViewModel
+import com.agrodata.app.Experimento
+import com.agrodata.app.numeroValido
+import com.agrodata.app.preenchidas
+import com.agrodata.app.progresso
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TelaColetar(vm: AppViewModel, e: Experimento) {
+    if (e.plots.isEmpty()) {
+        Vazio("Ainda não há croqui", "Monte o experimento e gere o croqui para começar a coleta.", "Montar experimento") { vm.aba = Aba.MONTAR }
+        return
+    }
+    if (e.vars.isEmpty()) {
+        Vazio("Sem variáveis", "Inclua ao menos uma variável-resposta.", "Incluir variáveis") { vm.aba = Aba.MONTAR }
+        return
+    }
+
+    // tela não apaga enquanto você coleta
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+
+    val cs = MaterialTheme.colorScheme
+    val n = e.plots.size
+    val pi = vm.pi.coerceIn(0, n - 1)
+    val p = e.plots[pi]
+    val foco = LocalFocusManager.current
+    val primeiro = remember { FocusRequester() }
+    var focarAoTrocar by remember { mutableStateOf(false) }
+    val rolagem = rememberScrollState()
+
+    LaunchedEffect(pi) {
+        rolagem.scrollTo(0)
+        if (focarAoTrocar) {
+            focarAoTrocar = false
+            try { primeiro.requestFocus() } catch (_: Exception) {}
+        }
+    }
+
+    fun avancar(focar: Boolean) {
+        if (pi >= n - 1) {
+            foco.clearFocus()
+            vm.aba = Aba.EXPORTAR
+        } else {
+            focarAoTrocar = focar
+            vm.pi = pi + 1
+        }
+    }
+
+    val rotuloRep = if (e.del == "DIC") "Repetição" else "Bloco"
+
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rolagem).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = cs.surface),
+                border = BorderStroke(2.dp, cs.primary),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Parcela ${p.id}", fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 44.sp)
+                    Text(
+                        "$rotuloRep ${p.b}" + (if (p.pp != null) " · parcela principal ${p.pp}" else "") + " · ${pi + 1} de $n",
+                        color = cs.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        e.fatores.forEachIndexed { i, f ->
+                            Surface(color = cs.secondary, contentColor = cs.onSecondary, shape = RoundedCornerShape(8.dp)) {
+                                Text(
+                                    "${f.nome}: ${p.t.getOrElse(i) { "" }}",
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                    val valores = e.valores[p.id.toString()]
+                    e.vars.forEachIndexed { i, v ->
+                        val txt = valores?.get(v.id).orEmpty()
+                        val ultimo = i == e.vars.size - 1
+                        OutlinedTextField(
+                            value = txt,
+                            onValueChange = { nv -> vm.setValor(p.id, v.id, nv.trim()) },
+                            label = { Text(v.nome + if (v.un.isNotBlank()) " (${v.un})" else "") },
+                            placeholder = { Text("—") },
+                            isError = txt.isNotEmpty() && !numeroValido(txt),
+                            singleLine = true,
+                            textStyle = LocalTextStyle.current.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = if (ultimo) ImeAction.Done else ImeAction.Next,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { foco.moveFocus(FocusDirection.Down) },
+                                onDone = { avancar(true) },
+                            ),
+                            modifier = Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(primeiro) else Modifier),
+                        )
+                    }
+                    OutlinedTextField(
+                        value = e.obs[p.id.toString()].orEmpty(),
+                        onValueChange = { vm.setObs(p.id, it) },
+                        label = { Text("Observação") },
+                        placeholder = { Text("ex.: parcela tombada") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { avancar(true) }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
+            Secao(null, "Ir para parcela") {
+                Dica("${(progresso(e) * 100).roundToInt()}% coletado · verde = completa, claro = em andamento")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    e.plots.forEachIndexed { i, q ->
+                        val c = preenchidas(e, q)
+                        val completa = c == e.vars.size
+                        val atual = i == pi
+                        Surface(
+                            onClick = { foco.clearFocus(); vm.pi = i },
+                            shape = RoundedCornerShape(8.dp),
+                            color = when {
+                                completa -> cs.primary
+                                c > 0 -> cs.primaryContainer
+                                else -> cs.surface
+                            },
+                            contentColor = if (completa) cs.onPrimary else cs.onSurface,
+                            border = BorderStroke(if (atual) 3.dp else 1.dp, if (atual) cs.secondary else cs.outlineVariant),
+                            modifier = Modifier.size(width = 60.dp, height = 40.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) { Text("${q.id}", fontSize = 14.sp) }
+                        }
+                    }
+                }
+            }
+        }
+
+        Surface(color = cs.surface, shadowElevation = 6.dp) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                OutlinedButton(
+                    onClick = { foco.clearFocus(); vm.pi = pi - 1 },
+                    enabled = pi > 0,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { Text("← Anterior", fontSize = 16.sp) }
+                Spacer(Modifier.width(10.dp))
+                Button(
+                    onClick = { foco.clearFocus(); avancar(false) },
+                    modifier = Modifier.weight(1f).height(52.dp),
+                ) { Text(if (pi < n - 1) "Próxima →" else "Concluir", fontSize = 16.sp) }
+            }
+        }
+    }
+}
