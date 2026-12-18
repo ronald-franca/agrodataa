@@ -47,6 +47,7 @@ data class Experimento(
     val sig: String = "",
     val upd: Long = 0,
     val sample: Boolean = false,
+    val origem: String = "sorteio", // "sorteio" ou "proprio" (croqui importado/editado)
 )
 
 @Serializable

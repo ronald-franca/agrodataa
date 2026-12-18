@@ -7,6 +7,10 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.text.Normalizer
 
 /** Nome de coluna amigável para o R: sem acento, minúsculo, com _. */
@@ -126,8 +130,17 @@ fun escreverUri(ctx: Context, uri: Uri, texto: String): Boolean = try {
     false
 }
 
+/** Lê texto em UTF-8; se não for (CSV salvo pelo Excel no Windows), lê como Windows-1252. */
 fun lerUri(ctx: Context, uri: Uri): String? = try {
-    ctx.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+    val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    if (bytes == null) null else try {
+        Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes)).toString()
+    } catch (e: CharacterCodingException) {
+        String(bytes, Charset.forName("windows-1252"))
+    }
 } catch (e: Exception) {
     null
 }

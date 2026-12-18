@@ -105,6 +105,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pi = 0
     }
 
+    /** Troca o croqui inteiro (importado de planilha). */
+    fun aplicarCroqui(novo: Experimento) {
+        update { novo }
+        pi = 0
+    }
+
+    /** Cria ou altera uma parcela à mão. Devolve uma mensagem de erro, ou null se deu certo. */
+    fun salvarParcela(antigo: Int?, p: Parcela): String? {
+        val e = cur ?: return null
+        if (e.plots.any { it.id == p.id && it.id != antigo }) return "Já existe a parcela ${p.id}."
+        update { ex ->
+            val lista = if (antigo == null) ex.plots + p else ex.plots.map { if (it.id == antigo) p else it }
+            var v = ex.valores
+            var o = ex.obs
+            if (antigo != null && antigo != p.id) {
+                val a = antigo.toString()
+                val n = p.id.toString()
+                v[a]?.let { v = v - a + (n to it) }
+                o[a]?.let { o = o - a + (n to it) }
+            }
+            fixarCroqui(ex.copy(plots = lista, valores = v, obs = o))
+        }
+        return null
+    }
+
+    fun excluirParcela(id: Int) {
+        update { ex ->
+            val k = id.toString()
+            fixarCroqui(ex.copy(plots = ex.plots.filter { it.id != id }, valores = ex.valores - k, obs = ex.obs - k))
+        }
+        val n = cur?.plots?.size ?: 0
+        if (pi >= n) pi = maxOf(0, n - 1)
+    }
+
     fun setValor(pid: Int, vid: String, v: String) = update { e ->
         val k = pid.toString()
         e.copy(valores = e.valores + (k to ((e.valores[k] ?: emptyMap()) + (vid to v))))

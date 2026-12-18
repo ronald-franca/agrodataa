@@ -100,7 +100,7 @@ fun gerar(e: Experimento): Experimento {
             }
         }
     }
-    return e.copy(plots = p, valores = emptyMap(), obs = emptyMap(), sig = assinatura(e))
+    return e.copy(plots = p, valores = emptyMap(), obs = emptyMap(), sig = assinatura(e), origem = "sorteio")
 }
 
 fun preenchidas(e: Experimento, p: Parcela): Int {
