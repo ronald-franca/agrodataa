@@ -47,7 +47,8 @@ data class Experimento(
     val sig: String = "",
     val upd: Long = 0,
     val sample: Boolean = false,
-    val origem: String = "sorteio", // "sorteio" ou "proprio" (croqui importado/editado)
+    val origem: String = "sorteio", // "sorteio" ou "proprio" (croqui montado à mão)
+    val colunas: Int = 0,           // células por linha na grade do croqui (0 = automático)
 )
 
 @Serializable

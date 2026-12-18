@@ -1,161 +1,136 @@
 package com.agrodata.app
 
 /*
- * Croqui próprio: importar de uma planilha (CSV), gerar um modelo para preencher
- * e ajustar parcelas à mão.
- *
- * Formato aceito (separador ; , ou tab, detectado sozinho):
- *   parcela;bloco;Dose N;Cultivar
- *   101;1;120;A
- *   102;1;0;B
- * A ordem das linhas vira a ordem de coleta no campo.
- * Em DIC a coluna "bloco"/"rep" é opcional.
+ * Croqui desenhado à mão: o campo é uma grade de células (uma linha por bloco).
+ * Cada célula recebe um tratamento; duas células podem trocar de lugar.
+ * Uma célula vazia tem a lista de níveis (t) vazia.
+ * O "id" da parcela é só interno (liga a célula aos valores coletados) e não aparece para o usuário.
  */
 
-data class ResultadoCroqui(
-    val exp: Experimento?,
-    val erros: List<String>,
-    val avisos: List<String>,
-)
+fun Parcela.vazia() = t.isEmpty()
 
-private val COL_PARCELA = setOf("parcela", "parcelas", "plot", "parc", "n_parcela", "numero", "num", "id")
-private val COL_BLOCO = setOf("bloco", "blocos", "rep", "repeticao", "repeticoes", "block", "bl")
-private val COL_IGNORAR = setOf("obs", "observacao", "observacoes", "pp", "parcela_principal")
+fun rotuloTrat(t: List<String>) = if (t.isEmpty()) "+" else t.joinToString(" · ")
 
-fun dividirLinha(l: String, sep: Char): List<String> {
-    val out = mutableListOf<String>()
-    val sb = StringBuilder()
-    var aspas = false
-    var i = 0
-    while (i < l.length) {
-        val c = l[i]
-        if (aspas) {
-            if (c == '"') {
-                if (i + 1 < l.length && l[i + 1] == '"') { sb.append('"'); i++ } else aspas = false
-            } else sb.append(c)
-        } else if (c == '"') {
-            aspas = true
-        } else if (c == sep) {
-            out.add(sb.toString().trim()); sb.clear()
-        } else sb.append(c)
-        i++
-    }
-    out.add(sb.toString().trim())
-    return out
+/** Grupos do croqui na ordem do campo: (bloco, células). Em DIC é uma área só. */
+fun gruposCroqui(e: Experimento): List<Pair<Int, List<Parcela>>> =
+    if (e.del == "DIC") listOf(0 to e.plots) else e.plots.groupBy { it.b }.toList()
+
+/** Quantas células por linha na grade. */
+fun colunasCroqui(e: Experimento): Int {
+    if (e.colunas > 0) return e.colunas
+    val n = if (e.del == "DIC") cart(e.fatores).size else (gruposCroqui(e).firstOrNull()?.second?.size ?: 1)
+    return n.coerceIn(1, 12)
 }
 
-fun lerTabela(texto: String): List<List<String>> {
-    val linhas = texto.replace("\uFEFF", "").lines().filter { it.isNotBlank() }
-    if (linhas.isEmpty()) return emptyList()
-    val cab = linhas[0]
-    val sep = listOf('\t', ';', ',').maxBy { c -> cab.count { it == c } }
-    return linhas.map { dividirLinha(it, sep) }
-}
-
-/** Parcela principal de cada parcela (parcelas subdivididas): ordem do 1º fator dentro do bloco. */
+/** Parcela principal (parcelas subdivididas): ordem do 1º fator dentro do bloco. */
 fun recalcularPP(del: String, ps: List<Parcela>): List<Parcela> {
     if (del != "PSUB") return ps.map { it.copy(pp = null) }
     val mapa = mutableMapOf<Int, MutableList<String>>()
     return ps.map { p ->
-        val l = mapa.getOrPut(p.b) { mutableListOf() }
-        val m = p.t.firstOrNull().orEmpty()
-        if (m !in l) l += m
-        p.copy(pp = l.indexOf(m) + 1)
+        if (p.vazia()) p.copy(pp = null) else {
+            val l = mapa.getOrPut(p.b) { mutableListOf() }
+            val m = p.t.first()
+            if (m !in l) l += m
+            p.copy(pp = l.indexOf(m) + 1)
+        }
     }
 }
 
-/** Ajusta repetições, parcela principal e assinatura depois de mexer no croqui à mão. */
+/** Depois de mexer no croqui: em DIC numera as repetições de cada tratamento; acerta a parcela principal. */
 fun fixarCroqui(e: Experimento): Experimento {
-    val ps = recalcularPP(e.del, e.plots)
-    val reps = when {
-        ps.isEmpty() -> e.reps
-        e.del == "DIC" -> ps.maxOf { it.b }
-        else -> ps.map { it.b }.distinct().size
+    var ps = e.plots
+    if (e.del == "DIC") {
+        val cont = mutableMapOf<List<String>, Int>()
+        ps = ps.map { p ->
+            if (p.vazia()) p.copy(b = 0) else {
+                val r = (cont[p.t] ?: 0) + 1
+                cont[p.t] = r
+                p.copy(b = r)
+            }
+        }
     }
-    val ex = e.copy(plots = ps, reps = reps, origem = "proprio")
+    val ex = e.copy(plots = recalcularPP(e.del, ps), origem = "proprio")
     return ex.copy(sig = assinatura(ex))
 }
 
-fun importarCroqui(e: Experimento, texto: String): ResultadoCroqui {
-    fun falha(msg: String) = ResultadoCroqui(null, listOf(msg), emptyList())
-
-    val t = lerTabela(texto)
-    if (t.size < 2) return falha("O arquivo precisa de uma linha de cabeçalho e pelo menos uma parcela.")
-    val cab = t[0].map { slug(it) }
-    val iP = cab.indexOfFirst { it in COL_PARCELA }
-    if (iP < 0) return falha("Falta a coluna “parcela” no cabeçalho.")
-    val iB = cab.indexOfFirst { it in COL_BLOCO }
-    if (iB < 0 && e.del != "DIC") return falha("Falta a coluna “bloco” (obrigatória em ${NOME_DEL[e.del]}).")
-    val iFs = cab.indices.filter { it != iP && it != iB && cab[it] !in COL_IGNORAR && t[0][it].isNotBlank() }
-    if (iFs.isEmpty()) return falha("Inclua ao menos uma coluna de fator (ex.: Dose N, Cultivar).")
-    if (e.del == "PSUB" && iFs.size < 2) return falha("Parcelas subdivididas precisam de 2 ou mais colunas de fator.")
-
-    val erros = mutableListOf<String>()
-    val avisos = mutableListOf<String>()
-    val ids = mutableSetOf<Int>()
-    val brutas = mutableListOf<Parcela>()
-    val ocorrencias = mutableMapOf<List<String>, Int>()
-
-    t.drop(1).forEachIndexed { k, row ->
-        val n = k + 2
-        fun cel(i: Int) = row.getOrElse(i) { "" }
-        val id = cel(iP).toIntOrNull()
-        if (id == null) { erros += "Linha $n: parcela “${cel(iP)}” não é um número inteiro."; return@forEachIndexed }
-        if (!ids.add(id)) { erros += "Linha $n: a parcela $id aparece mais de uma vez."; return@forEachIndexed }
-        val niveis = iFs.map { cel(it) }
-        if (niveis.any { it.isEmpty() }) { erros += "Linha $n: falta o nível de algum fator."; return@forEachIndexed }
-        val b = if (iB >= 0) cel(iB).toIntOrNull() else {
-            val r = (ocorrencias[niveis] ?: 0) + 1
-            ocorrencias[niveis] = r
-            r
-        }
-        if (b == null) { erros += "Linha $n: bloco “${cel(iB)}” não é um número inteiro."; return@forEachIndexed }
-        brutas += Parcela(id, b, null, niveis)
-    }
-    if (erros.isNotEmpty()) {
-        val lista = if (erros.size > 8) erros.take(8) + "… e mais ${erros.size - 8} problema(s)." else erros
-        return ResultadoCroqui(null, lista, emptyList())
-    }
-
-    // Se as colunas batem com os fatores já cadastrados, usa eles (e inclui níveis novos).
-    // Senão, cria os fatores a partir do arquivo.
-    val existentes = e.fatores.map { slug(it.nome) }
-    val usaExistentes = iFs.size == e.fatores.size && iFs.all { cab[it] in existentes }
-    val ordem: List<Int>
-    val fatores: List<Fator>
-    if (usaExistentes) {
-        ordem = e.fatores.map { f -> iFs.indexOfFirst { cab[it] == slug(f.nome) } }
-        fatores = e.fatores.mapIndexed { j, f ->
-            val novos = brutas.map { it.t[ordem[j]] }.distinct().filter { it !in f.niveis }
-            if (novos.isNotEmpty()) avisos += "Níveis novos incluídos em “${f.nome}”: ${novos.joinToString(", ")}."
-            f.copy(niveis = f.niveis + novos)
-        }
+/** Croqui com todas as células vazias, para preencher à mão. */
+fun croquiVazio(e: Experimento): Experimento {
+    val n = cart(e.fatores).size.coerceAtLeast(1)
+    val mult = if (n > 99) 1000 else 100
+    val ps = mutableListOf<Parcela>()
+    if (e.del == "DIC") {
+        for (k in 1..(n * e.reps.coerceAtLeast(1))) ps.add(Parcela(k, 0, null, emptyList()))
     } else {
-        ordem = iFs.indices.toList()
-        fatores = iFs.indices.map { j -> Fator(t[0][iFs[j]], brutas.map { it.t[j] }.distinct()) }
-        avisos += "Fatores e níveis foram criados a partir do arquivo: " +
-            fatores.joinToString("; ") { "${it.nome} (${it.niveis.size} níveis)" } + "."
+        for (b in 1..e.reps.coerceAtLeast(1)) for (k in 1..n) ps.add(Parcela(b * mult + k, b, null, emptyList()))
     }
-    val parcelas = brutas.map { p -> p.copy(t = ordem.map { p.t[it] }) }
-
-    val contagem = parcelas.groupingBy { it.t }.eachCount()
-    if (contagem.values.distinct().size > 1) avisos += "Atenção: nem todos os tratamentos aparecem o mesmo número de vezes."
-    val esperados = cart(fatores).size
-    if (contagem.size < esperados) avisos += "Atenção: ${esperados - contagem.size} combinação(ões) de níveis não aparecem no croqui."
-
-    val novo = fixarCroqui(e.copy(fatores = fatores, plots = parcelas, valores = emptyMap(), obs = emptyMap(), sample = false))
-    return ResultadoCroqui(novo, emptyList(), avisos)
+    val ex = e.copy(plots = ps, valores = emptyMap(), obs = emptyMap(), sample = false, origem = "proprio")
+    return ex.copy(sig = assinatura(ex))
 }
 
-/** Planilha para preencher: o croqui atual, ou um exemplo com os fatores cadastrados. */
-fun modeloCroqui(e: Experimento): String {
-    val bc = if (e.del == "DIC") "rep" else "bloco"
-    fun q(s: String) = if (s.contains(';') || s.contains('"')) "\"" + s.replace("\"", "\"\"") + "\"" else s
-    val linhas = mutableListOf((listOf("parcela", bc) + e.fatores.map { q(it.nome) }).joinToString(";"))
-    if (e.plots.isNotEmpty()) {
-        e.plots.forEach { p -> linhas += (listOf(p.id.toString(), p.b.toString()) + p.t.map { q(it) }).joinToString(";") }
+/** Troca os tratamentos de duas células (os valores já coletados ficam na posição do campo). */
+fun trocarCelulas(e: Experimento, a: Int, b: Int): Experimento {
+    val pa = e.plots.firstOrNull { it.id == a } ?: return e
+    val pb = e.plots.firstOrNull { it.id == b } ?: return e
+    return fixarCroqui(e.copy(plots = e.plots.map {
+        when (it.id) {
+            a -> it.copy(t = pb.t)
+            b -> it.copy(t = pa.t)
+            else -> it
+        }
+    }))
+}
+
+/** Coloca um tratamento numa célula. Em blocos, se o tratamento já estava em outra célula do bloco, as duas trocam. */
+fun preencherCelula(e: Experimento, id: Int, t: List<String>): Experimento {
+    val alvo = e.plots.firstOrNull { it.id == id } ?: return e
+    val outra = if (e.del == "DIC") null else e.plots.firstOrNull { it.id != id && it.b == alvo.b && it.t == t }
+    return fixarCroqui(e.copy(plots = e.plots.map {
+        when {
+            it.id == id -> it.copy(t = t)
+            outra != null && it.id == outra.id -> it.copy(t = alvo.t)
+            else -> it
+        }
+    }))
+}
+
+fun esvaziarCelula(e: Experimento, id: Int): Experimento =
+    fixarCroqui(e.copy(plots = e.plots.map { if (it.id == id) it.copy(t = emptyList()) else it }))
+
+fun removerCelula(e: Experimento, id: Int): Experimento {
+    val k = id.toString()
+    return fixarCroqui(e.copy(plots = e.plots.filter { it.id != id }, valores = e.valores - k, obs = e.obs - k))
+}
+
+/** Acrescenta uma célula vazia no fim do bloco indicado (em DIC, no fim da área). */
+fun adicionarCelula(e: Experimento, bloco: Int): Experimento {
+    val novoId = (e.plots.maxOfOrNull { it.id } ?: 0) + 1
+    val b = if (e.del == "DIC") 0 else bloco
+    val ultimo = if (e.del == "DIC") e.plots.size - 1 else e.plots.indexOfLast { it.b == bloco }
+    val l = e.plots.toMutableList()
+    l.add(if (ultimo < 0) l.size else ultimo + 1, Parcela(novoId, b, null, emptyList()))
+    return fixarCroqui(e.copy(plots = l))
+}
+
+/** O que falta ou está estranho no croqui (lista vazia = croqui completo). */
+fun pendencias(e: Experimento): List<String> {
+    if (e.plots.isEmpty()) return emptyList()
+    val p = mutableListOf<String>()
+    val vazias = e.plots.count { it.vazia() }
+    if (vazias > 0) p += "Faltam $vazias parcela(s) para preencher."
+    val trats = cart(e.fatores)
+    if (e.plots.any { !it.vazia() && it.t !in trats }) p += "Há parcelas com tratamentos que não existem mais. Toque nelas para trocar."
+    if (e.del == "DIC") {
+        val cont = e.plots.filter { !it.vazia() }.groupingBy { it.t }.eachCount()
+        trats.forEach { t ->
+            val c = cont[t] ?: 0
+            if (c != e.reps && vazias == 0) p += "“${rotuloTrat(t)}” aparece $c vez(es); o esperado é ${e.reps}."
+        }
     } else {
-        cart(e.fatores).forEachIndexed { k, t -> linhas += (listOf((101 + k).toString(), "1") + t.map { q(it) }).joinToString(";") }
+        gruposCroqui(e).forEach { (b, ps) ->
+            val cont = ps.filter { !it.vazia() }.groupingBy { it.t }.eachCount()
+            cont.filter { it.value > 1 }.forEach { (t, c) -> p += "Bloco $b: “${rotuloTrat(t)}” aparece $c vezes." }
+            if (ps.none { it.vazia() }) trats.filter { it !in cont }.forEach { t -> p += "Bloco $b: falta “${rotuloTrat(t)}”." }
+        }
     }
-    return linhas.joinToString("\n") + "\n"
+    return if (p.size > 6) p.take(6) + "… e mais ${p.size - 6}." else p
 }

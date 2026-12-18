@@ -54,10 +54,10 @@ fun gerarCsv(e: Experimento, sep: String): String {
         return if (numeroValido(s)) s.replaceFirst(',', '.').replace(".", dec) else aspas(s)
     }
     val sb = StringBuilder()
-    sb.append((listOf("parcela", c.bloco) + c.fatores + c.vars + "obs").joinToString(sep)).append('\n')
-    e.plots.sortedBy { it.id }.forEach { p ->
+    sb.append((listOf(c.bloco) + c.fatores + c.vars + "obs").joinToString(sep)).append('\n')
+    e.plots.filter { it.t.isNotEmpty() }.forEach { p ->
         val m = e.valores[p.id.toString()]
-        val linha = listOf(p.id.toString(), p.b.toString()) +
+        val linha = listOf(p.b.toString()) +
             p.t.map { aspas(it) } +
             e.vars.map { num(m?.get(it.id)) } +
             aspas(e.obs[p.id.toString()].orEmpty())
