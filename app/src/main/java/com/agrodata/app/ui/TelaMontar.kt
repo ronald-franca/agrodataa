@@ -1,10 +1,9 @@
 package com.agrodata.app.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -13,8 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -22,9 +21,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -36,6 +33,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,11 +43,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.agrodata.app.Aba
 import com.agrodata.app.AppViewModel
 import com.agrodata.app.DESC_DEL
@@ -57,58 +58,33 @@ import com.agrodata.app.Experimento
 import com.agrodata.app.Fator
 import com.agrodata.app.NOME_DEL
 import com.agrodata.app.Parcela
-import com.agrodata.app.aviso
-import com.agrodata.app.compartilhar
-import com.agrodata.app.importarCroqui
-import com.agrodata.app.lerUri
-import com.agrodata.app.modeloCroqui
-import com.agrodata.app.slug
 import com.agrodata.app.Variavel
+import com.agrodata.app.adicionarCelula
 import com.agrodata.app.assinatura
 import com.agrodata.app.cart
+import com.agrodata.app.colunasCroqui
+import com.agrodata.app.croquiVazio
+import com.agrodata.app.esvaziarCelula
+import com.agrodata.app.gruposCroqui
 import com.agrodata.app.novoId
+import com.agrodata.app.pendencias
+import com.agrodata.app.preencherCelula
+import com.agrodata.app.removerCelula
+import com.agrodata.app.rotuloTrat
 import com.agrodata.app.temDados
+import com.agrodata.app.trocarCelulas
 import com.agrodata.app.unidadeRep
+import com.agrodata.app.vazia
 import com.agrodata.app.validar
 
 @Composable
 fun TelaMontar(vm: AppViewModel, e: Experimento) {
     val cs = MaterialTheme.colorScheme
     var erros by remember(e.id) { mutableStateOf(listOf<String>()) }
-    var confirmarSorteio by remember { mutableStateOf(false) }
+    var confirmar by remember { mutableStateOf<String?>(null) } // "sortear" ou "branco"
     var removerVar by remember { mutableStateOf<Variavel?>(null) }
     val mudou = e.plots.isNotEmpty() && e.sig != assinatura(e)
     val dados = temDados(e)
-    val proprio = e.origem == "proprio" && e.plots.isNotEmpty()
-    val ctx = LocalContext.current
-    var avisosCroqui by remember(e.id) { mutableStateOf(listOf<String>()) }
-    var pendente by remember { mutableStateOf<Experimento?>(null) }
-    var colar by remember { mutableStateOf(false) }
-    var editar by remember { mutableStateOf<Parcela?>(null) }
-    var novaParcela by remember { mutableStateOf(false) }
-
-    fun processar(texto: String) {
-        val r = importarCroqui(e, texto)
-        val novo = r.exp
-        if (novo == null) {
-            erros = r.erros
-            avisosCroqui = emptyList()
-        } else {
-            erros = emptyList()
-            avisosCroqui = r.avisos
-            if (dados) pendente = novo else {
-                vm.aplicarCroqui(novo)
-                aviso(ctx, "Croqui importado: ${novo.plots.size} parcelas.")
-            }
-        }
-    }
-
-    val abrirArquivo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val txt = lerUri(ctx, uri)
-            if (txt == null) aviso(ctx, "Não foi possível ler o arquivo.") else processar(txt)
-        }
-    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -147,7 +123,7 @@ fun TelaMontar(vm: AppViewModel, e: Experimento) {
                     vm.update { it.copy(seed = s) }
                 }
             }
-            Dica("A mesma semente gera sempre o mesmo croqui — anote-a no caderno do experimento.")
+            Dica("A mesma semente gera sempre o mesmo sorteio.")
         }
 
         Secao(4, "Variáveis-resposta") {
@@ -174,93 +150,36 @@ fun TelaMontar(vm: AppViewModel, e: Experimento) {
         }
 
         Secao(5, "Croqui") {
-            if (mudou) Aviso(
-                if (e.origem == "proprio") "Fatores, delineamento ou repetições mudaram depois do seu croqui. Importe de novo ou ajuste as parcelas."
-                else "Fatores, delineamento ou repetições mudaram. Gere o croqui de novo para valer."
-            )
+            if (mudou) Aviso("Fatores, delineamento ou repetições mudaram. Sorteie de novo ou monte à mão outra vez.")
             erros.forEach { Text(it, color = cs.error, fontWeight = FontWeight.SemiBold) }
-
-            Text("Sortear pelo app", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Dica("Sorteie pelo app ou monte o croqui do seu campo tocando nas parcelas.")
             Row {
                 Button(onClick = {
                     val er = validar(e)
                     erros = er
-                    avisosCroqui = emptyList()
-                    if (er.isEmpty()) {
-                        if (dados || proprio) confirmarSorteio = true else vm.gerarCroqui()
-                    }
-                }) { Text(if (e.plots.isEmpty()) "Gerar croqui" else "Sortear novamente") }
-                if (e.plots.isNotEmpty() && !mudou) {
-                    Spacer(Modifier.width(10.dp))
-                    Button(
-                        onClick = { vm.aba = Aba.COLETAR },
-                        colors = ButtonDefaults.buttonColors(containerColor = cs.secondary, contentColor = cs.onSecondary),
-                    ) { Text("Coletar →") }
-                }
-            }
-
-            Text("Ou use o croqui do seu campo", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-            Dica("Planilha com as colunas parcela, ${if (e.del == "DIC") "rep (opcional)" else "bloco"} e uma coluna por fator. A ordem das linhas vira a ordem de coleta.")
-            Row {
-                OutlinedButton(onClick = { abrirArquivo.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) { Text("Importar CSV") }
+                    if (er.isEmpty()) { if (e.plots.isNotEmpty()) confirmar = "sortear" else vm.gerarCroqui() }
+                }, modifier = Modifier.weight(1f)) { Text("Sortear") }
                 Spacer(Modifier.width(8.dp))
-                OutlinedButton(onClick = { colar = true }, modifier = Modifier.weight(1f)) { Text("Colar da planilha") }
+                OutlinedButton(onClick = {
+                    val er = validar(e)
+                    erros = er
+                    if (er.isEmpty()) { if (e.plots.isNotEmpty()) confirmar = "branco" else vm.update { croquiVazio(it) } }
+                }, modifier = Modifier.weight(1f)) { Text("Montar à mão") }
             }
-            TextButton(onClick = {
-                compartilhar(ctx, listOf("croqui-${slug(e.nome)}.csv" to modeloCroqui(e)), "Enviar planilha do croqui")
-            }) { Text(if (e.plots.isEmpty()) "Baixar modelo para preencher" else "Exportar este croqui para editar no Excel") }
-            avisosCroqui.forEach { Aviso(it) }
-
-            if (e.plots.isNotEmpty()) {
-                val tipo = if (e.origem == "proprio") "croqui próprio" else "sorteado com semente ${e.seed}"
-                Dica("${e.plots.size} parcelas · $tipo. Toque numa parcela para editar." +
-                    (if (dados) " Sortear ou importar de novo apaga os dados já coletados." else ""))
-                Croqui(e) { editar = it }
-                OutlinedButton(onClick = { novaParcela = true }) { Text("+ Adicionar parcela") }
-            }
+            if (e.plots.isNotEmpty()) EditorCroqui(vm, e)
         }
     }
 
-    if (confirmarSorteio) {
+    confirmar?.let { acao ->
+        val aviso = if (dados) " Os valores já digitados serão apagados." else ""
         Confirmar(
-            if (dados) "Sortear de novo apaga todos os valores já digitados neste experimento. Continuar?"
-            else "Substituir o seu croqui por um sorteado pelo app?",
-            if (dados) "Sortear e apagar" else "Sortear",
-            { vm.gerarCroqui() },
-            { confirmarSorteio = false },
+            if (acao == "sortear") "Substituir o croqui atual por um novo sorteio?$aviso"
+            else "Apagar o croqui atual e começar com as parcelas em branco?$aviso",
+            if (acao == "sortear") "Sortear" else "Começar em branco",
+            { vm.pi = 0; if (acao == "sortear") vm.gerarCroqui() else vm.update { croquiVazio(it) } },
+            { confirmar = null },
         )
     }
-    pendente?.let { novo ->
-        Confirmar(
-            "Usar este croqui apaga os valores já digitados neste experimento. Continuar?",
-            "Substituir",
-            { vm.aplicarCroqui(novo); aviso(ctx, "Croqui importado: ${novo.plots.size} parcelas.") },
-            { pendente = null },
-        )
-    }
-    if (colar) {
-        var txt by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { colar = false },
-            title = { Text("Colar croqui") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Dica("Na planilha, selecione as células com o cabeçalho (parcela, bloco e os fatores), copie e cole aqui.")
-                    OutlinedTextField(
-                        value = txt,
-                        onValueChange = { txt = it },
-                        placeholder = { Text("parcela;bloco;Dose N;Cultivar\n101;1;120;A\n102;1;0;B") },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp),
-                    )
-                }
-            },
-            confirmButton = { TextButton(onClick = { colar = false; processar(txt) }) { Text("Importar") } },
-            dismissButton = { TextButton(onClick = { colar = false }) { Text("Cancelar") } },
-        )
-    }
-    editar?.let { p -> DialogoParcela(vm, e, p) { editar = null } }
-    if (novaParcela) DialogoParcela(vm, e, null) { novaParcela = false }
-
     removerVar?.let { v ->
         Confirmar(
             "A variável “${v.nome}” já tem dados. Remover mesmo assim?",
@@ -268,6 +187,156 @@ fun TelaMontar(vm: AppViewModel, e: Experimento) {
             { vm.update { ex -> ex.copy(vars = ex.vars.filter { it.id != v.id }) } },
             { removerVar = null },
         )
+    }
+}
+
+/** Editor visual: tocar numa parcela seleciona; tocar num tratamento preenche; tocar em outra parcela troca as duas. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditorCroqui(vm: AppViewModel, e: Experimento) {
+    val cs = MaterialTheme.colorScheme
+    var sel by remember(e.id) { mutableStateOf<Int?>(null) }
+    val atual = e.plots.firstOrNull { it.id == sel }
+    val pend = pendencias(e)
+    val cols = colunasCroqui(e)
+
+    Dica("Toque numa parcela para selecioná-la. Depois toque num tratamento para preenchê-la, ou em outra parcela para as duas trocarem de lugar.")
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Parcelas por linha", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { vm.update { it.copy(colunas = (cols - 1).coerceAtLeast(1)) } }) { Text("−") }
+        Text("$cols", fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp))
+        OutlinedButton(onClick = { vm.update { it.copy(colunas = (cols + 1).coerceAtMost(20)) } }) { Text("+") }
+    }
+
+    GradeCroqui(
+        e = e,
+        selecionada = sel,
+        cores = { p -> if (p.vazia()) cs.surface to cs.onSurfaceVariant else cs.primaryContainer to cs.onPrimaryContainer },
+    ) { p ->
+        val s = sel
+        sel = when {
+            s == null -> p.id
+            s == p.id -> null
+            else -> { vm.update { trocarCelulas(it, s, p.id) }; null }
+        }
+    }
+
+    if (atual != null) {
+        Surface(
+            color = cs.surface,
+            border = BorderStroke(2.dp, cs.secondary),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val onde = if (e.del == "DIC") "Parcela selecionada" else "Parcela selecionada · Bloco ${atual.b}"
+                Text(onde, fontWeight = FontWeight.Bold)
+                Dica("Escolha o tratamento:")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    cart(e.fatores).forEach { t ->
+                        val escolhido = atual.t == t
+                        val usos = if (e.del == "DIC") e.plots.count { it.t == t } else e.plots.count { it.b == atual.b && it.t == t }
+                        val completo = if (e.del == "DIC") usos >= e.reps else usos >= 1
+                        val texto = rotuloTrat(t) + if (e.del == "DIC") "  ($usos/${e.reps})" else if (completo && !escolhido) "  ✓" else ""
+                        Surface(
+                            onClick = {
+                                vm.update { preencherCelula(it, atual.id, t) }
+                                // vai sozinho para a próxima parcela vazia, para preencher rápido
+                                val lista = vm.cur?.plots.orEmpty()
+                                val i = lista.indexOfFirst { it.id == atual.id }
+                                sel = (lista.drop(i + 1) + lista.take(i + 1)).firstOrNull { it.vazia() }?.id
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = when {
+                                escolhido -> cs.primary
+                                completo -> cs.surfaceVariant
+                                else -> cs.primaryContainer
+                            },
+                            contentColor = when {
+                                escolhido -> cs.onPrimary
+                                completo -> cs.onSurfaceVariant
+                                else -> cs.onPrimaryContainer
+                            },
+                        ) {
+                            Text(texto, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+                        }
+                    }
+                }
+                Row {
+                    if (!atual.vazia()) TextButton(onClick = { vm.update { esvaziarCelula(it, atual.id) } }) { Text("Esvaziar") }
+                    TextButton(
+                        onClick = { vm.update { removerCelula(it, atual.id) }; sel = null },
+                        colors = ButtonDefaults.textButtonColors(contentColor = cs.error),
+                    ) { Text("Remover parcela") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = { sel = null }) { Text("Fechar") }
+                }
+            }
+        }
+    }
+
+    TextButton(onClick = {
+        val bloco = atual?.b ?: e.plots.lastOrNull()?.b ?: 1
+        vm.update { adicionarCelula(it, bloco) }
+    }) { Text(if (e.del == "DIC") "+ Adicionar parcela" else "+ Adicionar parcela ao bloco ${atual?.b ?: e.plots.lastOrNull()?.b ?: 1}") }
+
+    if (pend.isEmpty()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Croqui completo ✓ · ${e.plots.size} parcelas", fontWeight = FontWeight.SemiBold, color = cs.primary, modifier = Modifier.weight(1f))
+            Button(
+                onClick = { vm.aba = Aba.COLETAR },
+                colors = ButtonDefaults.buttonColors(containerColor = cs.secondary, contentColor = cs.onSecondary),
+            ) { Text("Coletar →") }
+        }
+    } else {
+        pend.forEach { Aviso(it) }
+    }
+}
+
+/** Grade do croqui: uma linha (ou mais) por bloco, células com o tratamento. Usada no Montar e no Coletar. */
+@Composable
+fun GradeCroqui(
+    e: Experimento,
+    selecionada: Int?,
+    cores: (Parcela) -> Pair<Color, Color>,
+    onClick: (Parcela) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val cols = colunasCroqui(e)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        gruposCroqui(e).forEach { (b, ps) ->
+            if (e.del != "DIC") Text("Bloco $b", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+            Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                ps.chunked(cols).forEach { linha ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        linha.forEach { p ->
+                            val (fundo, texto) = cores(p)
+                            val marcada = p.id == selecionada
+                            Surface(
+                                onClick = { onClick(p) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = fundo,
+                                contentColor = texto,
+                                border = BorderStroke(if (marcada) 3.dp else 1.dp, if (marcada) cs.secondary else cs.outlineVariant),
+                                modifier = Modifier.size(width = 84.dp, height = 56.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(4.dp)) {
+                                    Text(
+                                        rotuloTrat(p.t),
+                                        fontSize = if (p.vazia()) 22.sp else 13.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -321,114 +390,5 @@ private fun CartaoFator(vm: AppViewModel, e: Experimento, i: Int, f: Fator) {
                 FilledTonalButton(onClick = { adicionar() }) { Text("+ Nível") }
             }
         }
-    }
-}
-
-@Composable
-private fun Croqui(e: Experimento, onClick: (Parcela) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val grupos: Map<Int, List<Parcela>> =
-        if (e.del == "DIC") mapOf(0 to e.plots) else e.plots.groupBy { it.b }
-    grupos.forEach { (b, ps) ->
-        if (e.del != "DIC") Text("Bloco $b", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            ps.forEach { p ->
-                Surface(onClick = { onClick(p) }, color = cs.primaryContainer, shape = RoundedCornerShape(8.dp)) {
-                    Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp).widthIn(min = 72.dp)) {
-                        Text("${p.id}", fontWeight = FontWeight.Bold)
-                        Text(p.t.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DialogoParcela(vm: AppViewModel, e: Experimento, original: Parcela?, onFechar: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val proxima = (e.plots.maxOfOrNull { it.id } ?: 100) + 1
-    var idTxt by remember { mutableStateOf((original?.id ?: proxima).toString()) }
-    var blocoTxt by remember { mutableStateOf((original?.b ?: e.plots.lastOrNull()?.b ?: 1).toString()) }
-    var niveis by remember { mutableStateOf(original?.t ?: e.fatores.map { it.niveis.firstOrNull().orEmpty() }) }
-    var erro by remember { mutableStateOf<String?>(null) }
-    var confirmarExclusao by remember { mutableStateOf(false) }
-    val temValores = original != null && !e.valores[original.id.toString()].isNullOrEmpty()
-
-    AlertDialog(
-        onDismissRequest = onFechar,
-        title = { Text(if (original == null) "Nova parcela" else "Parcela ${original.id}") },
-        text = {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row {
-                    Campo(idTxt, "Nº da parcela", Modifier.weight(1f), KeyboardType.Number) { idTxt = it.filter { c -> c.isDigit() }.take(7) }
-                    Spacer(Modifier.width(8.dp))
-                    Campo(blocoTxt, if (e.del == "DIC") "Repetição" else "Bloco", Modifier.weight(1f), KeyboardType.Number) {
-                        blocoTxt = it.filter { c -> c.isDigit() }.take(4)
-                    }
-                }
-                e.fatores.forEachIndexed { i, f ->
-                    Text(f.nome.ifBlank { "Fator ${i + 1}" }, style = MaterialTheme.typography.labelLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        f.niveis.forEach { n ->
-                            val sel = niveis.getOrNull(i) == n
-                            Surface(
-                                onClick = {
-                                    val l = niveis.toMutableList()
-                                    while (l.size <= i) l.add("")
-                                    l[i] = n
-                                    niveis = l
-                                },
-                                shape = RoundedCornerShape(50),
-                                color = if (sel) cs.primary else cs.primaryContainer,
-                                contentColor = if (sel) cs.onPrimary else cs.onPrimaryContainer,
-                            ) {
-                                Text(n, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                            }
-                        }
-                    }
-                }
-                if (temValores) Dica("Os valores já coletados nesta parcela são mantidos.")
-                erro?.let { Text(it, color = cs.error, fontWeight = FontWeight.SemiBold) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val id = idTxt.toIntOrNull()
-                val b = blocoTxt.toIntOrNull()
-                val n = e.fatores.size
-                erro = when {
-                    id == null -> "Informe o número da parcela."
-                    b == null -> "Informe o ${if (e.del == "DIC") "número da repetição" else "bloco"}."
-                    niveis.size < n || niveis.take(n).any { it.isEmpty() } -> "Escolha um nível para cada fator."
-                    else -> vm.salvarParcela(original?.id, Parcela(id, b, null, niveis.take(n)))
-                }
-                if (erro == null) onFechar()
-            }) { Text("Salvar") }
-        },
-        dismissButton = {
-            Row {
-                if (original != null) {
-                    TextButton(
-                        onClick = { confirmarExclusao = true },
-                        colors = ButtonDefaults.textButtonColors(contentColor = cs.error),
-                    ) { Text("Excluir") }
-                }
-                TextButton(onClick = onFechar) { Text("Cancelar") }
-            }
-        },
-    )
-
-    if (confirmarExclusao && original != null) {
-        Confirmar(
-            "Excluir a parcela ${original.id}" + (if (temValores) " e os dados coletados nela?" else "?"),
-            "Excluir",
-            { vm.excluirParcela(original.id); onFechar() },
-            { confirmarExclusao = false },
-        )
     }
 }

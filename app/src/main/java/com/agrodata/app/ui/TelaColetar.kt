@@ -53,6 +53,7 @@ import com.agrodata.app.Experimento
 import com.agrodata.app.numeroValido
 import com.agrodata.app.preenchidas
 import com.agrodata.app.progresso
+import com.agrodata.app.vazia
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -60,6 +61,10 @@ import kotlin.math.roundToInt
 fun TelaColetar(vm: AppViewModel, e: Experimento) {
     if (e.plots.isEmpty()) {
         Vazio("Ainda não há croqui", "Monte o experimento e gere o croqui para começar a coleta.", "Montar experimento") { vm.aba = Aba.MONTAR }
+        return
+    }
+    if (e.plots.any { it.vazia() }) {
+        Vazio("Croqui incompleto", "Ainda há parcelas sem tratamento no croqui. Preencha todas antes de coletar.", "Completar croqui") { vm.aba = Aba.MONTAR }
         return
     }
     if (e.vars.isEmpty()) {
@@ -115,20 +120,23 @@ fun TelaColetar(vm: AppViewModel, e: Experimento) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Parcela ${p.id}", fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 44.sp)
-                    Text(
-                        "$rotuloRep ${p.b}" + (if (p.pp != null) " · parcela principal ${p.pp}" else "") + " · ${pi + 1} de $n",
-                        color = cs.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = cs.primary, contentColor = cs.onPrimary, shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                "$rotuloRep ${p.b}",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text("${pi + 1} de $n", color = cs.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         e.fatores.forEachIndexed { i, f ->
-                            Surface(color = cs.secondary, contentColor = cs.onSecondary, shape = RoundedCornerShape(8.dp)) {
-                                Text(
-                                    "${f.nome}: ${p.t.getOrElse(i) { "" }}",
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                )
+                            Column {
+                                Text(f.nome, style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                                Text(p.t.getOrElse(i) { "" }, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 36.sp)
                             }
                         }
                     }
@@ -170,26 +178,20 @@ fun TelaColetar(vm: AppViewModel, e: Experimento) {
 
             Secao(null, "Ir para parcela") {
                 Dica("${(progresso(e) * 100).roundToInt()}% coletado · verde = completa, claro = em andamento")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    e.plots.forEachIndexed { i, q ->
+                GradeCroqui(
+                    e = e,
+                    selecionada = p.id,
+                    cores = { q ->
                         val c = preenchidas(e, q)
-                        val completa = c == e.vars.size
-                        val atual = i == pi
-                        Surface(
-                            onClick = { foco.clearFocus(); vm.pi = i },
-                            shape = RoundedCornerShape(8.dp),
-                            color = when {
-                                completa -> cs.primary
-                                c > 0 -> cs.primaryContainer
-                                else -> cs.surface
-                            },
-                            contentColor = if (completa) cs.onPrimary else cs.onSurface,
-                            border = BorderStroke(if (atual) 3.dp else 1.dp, if (atual) cs.secondary else cs.outlineVariant),
-                            modifier = Modifier.size(width = 60.dp, height = 40.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center) { Text("${q.id}", fontSize = 14.sp) }
+                        when {
+                            c == e.vars.size -> cs.primary to cs.onPrimary
+                            c > 0 -> cs.primaryContainer to cs.onPrimaryContainer
+                            else -> cs.surface to cs.onSurface
                         }
-                    }
+                    },
+                ) { q ->
+                    foco.clearFocus()
+                    vm.pi = e.plots.indexOfFirst { it.id == q.id }.coerceAtLeast(0)
                 }
             }
         }

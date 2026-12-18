@@ -94,7 +94,7 @@ fun TelaExportar(vm: AppViewModel, e: Experimento) {
                     Text("Salvar script R")
                 }
             }
-            Dica("Uma linha por parcela: parcela, ${colunas(e).bloco}, fatores, variáveis (nome_unidade) e obs. Vazios viram NA.")
+            Dica("Uma linha por parcela: ${colunas(e).bloco}, fatores, variáveis (nome_unidade) e obs. Vazios viram NA.")
             Previa(csv)
             TextButton(onClick = { clip.setText(AnnotatedString(csv)); aviso(ctx, "CSV copiado.") }) { Text("Copiar CSV") }
         }
